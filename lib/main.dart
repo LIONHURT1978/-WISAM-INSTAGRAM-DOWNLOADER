@@ -1,4 +1,8 @@
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:gal/gal.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -8,41 +12,35 @@ class WisamDownloaderApp extends StatelessWidget {
   const WisamDownloaderApp({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
-      debugShowCheckedModeBanner: false,
-      title: 'WISAM Instagram',
-      theme: ThemeData(
-        brightness: Brightness.dark,
-        scaffoldBackgroundColor: const Color(0xFF101116),
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFFE1306C),
+  Widget build(BuildContext context) => MaterialApp(
+        debugShowCheckedModeBanner: false,
+        title: 'WISAM Instagram',
+        theme: ThemeData(
           brightness: Brightness.dark,
-          surface: const Color(0xFF1B1D25),
-        ),
-        useMaterial3: true,
-        inputDecorationTheme: InputDecorationTheme(
-          filled: true,
-          fillColor: const Color(0xFF20222B),
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(16),
-            borderSide: BorderSide.none,
+          scaffoldBackgroundColor: const Color(0xFF101116),
+          colorScheme: ColorScheme.fromSeed(
+            seedColor: const Color(0xFFE1306C),
+            brightness: Brightness.dark,
+            surface: const Color(0xFF1B1D25),
+          ),
+          useMaterial3: true,
+          inputDecorationTheme: InputDecorationTheme(
+            filled: true,
+            fillColor: const Color(0xFF20222B),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(16),
+              borderSide: BorderSide.none,
+            ),
           ),
         ),
-      ),
-      home: const HomePage(),
-    );
-  }
+        home: const HomePage(),
+      );
 }
 
 class SavedInstagramLink {
   const SavedInstagramLink({required this.url, required this.kind});
   final String url;
   final String kind;
-
-  Map<String, String> toMap() => {'url': url, 'kind': kind};
-  factory SavedInstagramLink.fromMap(Map<String, dynamic> map) =>
-      SavedInstagramLink(url: map['url'] as String, kind: map['kind'] as String);
 }
 
 class HomePage extends StatefulWidget {
@@ -57,6 +55,8 @@ class _HomePageState extends State<HomePage> {
   final List<SavedInstagramLink> _savedLinks = [];
   int _selectedTab = 0;
   bool _ready = false;
+  bool _savingMedia = false;
+  int _savedMediaCount = 0;
 
   static const _tabs = ['منشور', 'قصة', 'ريلز'];
 
@@ -103,24 +103,27 @@ class _HomePageState extends State<HomePage> {
   Future<void> _openDataDownload() =>
       _openUrl('https://www.instagram.com/download/request/');
 
+  void _showMessage(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  }
+
   void _saveLink() {
     final value = _linkController.text.trim();
     final uri = Uri.tryParse(value);
     final valid = uri != null &&
-        uri.scheme.startsWith('http') &&
+        (uri.scheme == 'https' || uri.scheme == 'http') &&
         (uri.host == 'instagram.com' ||
             uri.host == 'www.instagram.com' ||
             uri.host.endsWith('.instagram.com'));
     if (!valid) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('أدخل رابطاً صحيحاً من Instagram')),
-      );
+      _showMessage('أدخل رابطاً صحيحاً من Instagram');
       return;
     }
     if (_savedLinks.any((item) => item.url == value)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('هذا الرابط محفوظ مسبقاً')),
-      );
+      _showMessage('هذا الرابط محفوظ مسبقاً');
       return;
     }
     setState(() {
@@ -131,9 +134,7 @@ class _HomePageState extends State<HomePage> {
       _linkController.clear();
     });
     _persistLinks();
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('تم حفظ الرابط على هذا الهاتف')),
-    );
+    _showMessage('تم حفظ الرابط على هذا الهاتف');
   }
 
   Future<void> _removeLink(int index) async {
@@ -141,11 +142,72 @@ class _HomePageState extends State<HomePage> {
     await _persistLinks();
   }
 
+  Future<void> _pickAndSaveMedia() async {
+    if (_savingMedia) return;
+    try {
+      final result = await FilePicker.platform.pickFiles(
+        type: FileType.media,
+        allowMultiple: true,
+        withData: false,
+      );
+      if (result == null || result.files.isEmpty) return;
+
+      setState(() => _savingMedia = true);
+      var saved = 0;
+      var failed = 0;
+      for (final item in result.files) {
+        final path = item.path;
+        if (path == null) {
+          failed++;
+          continue;
+        }
+        final file = File(path);
+        if (!await file.exists()) {
+          failed++;
+          continue;
+        }
+        final extension = item.extension?.toLowerCase() ?? '';
+        try {
+          if (['jpg', 'jpeg', 'png', 'webp', 'heic', 'gif']
+              .contains(extension)) {
+            await Gal.putImage(path);
+            saved++;
+          } else if (['mp4', 'mov', 'm4v', '3gp', 'mkv', 'webm']
+              .contains(extension)) {
+            await Gal.putVideo(path);
+            saved++;
+          } else {
+            failed++;
+          }
+        } catch (_) {
+          failed++;
+        }
+      }
+      if (!mounted) return;
+      setState(() {
+        _savedMediaCount += saved;
+        _savingMedia = false;
+      });
+      _showMessage(
+        'تم حفظ $saved ملف في معرض الهاتف'
+        '${failed > 0 ? '، تعذر حفظ $failed ملف' : ''}',
+      );
+    } catch (error) {
+      if (mounted) setState(() => _savingMedia = false);
+      _showMessage('تعذر اختيار الملفات أو حفظها: $error');
+    }
+  }
+
   @override
   void dispose() {
     _linkController.dispose();
     super.dispose();
   }
+
+  Widget _sectionTitle(String value) => Text(
+        value,
+        style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -191,7 +253,7 @@ class _HomePageState extends State<HomePage> {
                         size: 34, color: Colors.white),
                     SizedBox(height: 18),
                     Text(
-                      'مكتبتك الشخصية',
+                      'WISAM Media Saver',
                       style: TextStyle(
                         fontSize: 24,
                         fontWeight: FontWeight.bold,
@@ -200,19 +262,19 @@ class _HomePageState extends State<HomePage> {
                     ),
                     SizedBox(height: 8),
                     Text(
-                      'احفظ روابط منشوراتك ومقاطعك ونظّمها على هاتفك، مع بقاء حسابك الشخصي كما هو.',
+                      'احفظ الصور والفيديوهات التي تملكها أو لديك إذن بحفظها في معرض هاتفك بسهولة.',
                       style: TextStyle(color: Colors.white, height: 1.6),
                     ),
                   ],
                 ),
               ),
-              const SizedBox(height: 22),
+              const SizedBox(height: 20),
               SizedBox(
                 height: 54,
                 child: FilledButton.icon(
                   onPressed: _openInstagram,
-                  icon: const Icon(Icons.login_rounded),
-                  label: const Text('فتح Instagram وتسجيل الدخول'),
+                  icon: const Icon(Icons.open_in_new_rounded),
+                  label: const Text('فتح Instagram الرسمي'),
                   style: FilledButton.styleFrom(
                     backgroundColor: const Color(0xFFE1306C),
                     shape: RoundedRectangleBorder(
@@ -221,12 +283,60 @@ class _HomePageState extends State<HomePage> {
                   ),
                 ),
               ),
-              const SizedBox(height: 24),
-              const Text(
-                'أضف رابطاً إلى مكتبتك',
-                style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+              const SizedBox(height: 20),
+              Container(
+                padding: const EdgeInsets.all(17),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF1B1D25),
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: Colors.white10),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _sectionTitle('حفظ الصور والفيديوهات في المعرض'),
+                    const SizedBox(height: 8),
+                    const Text(
+                      'بعد حفظ ملف مسموح به على هاتفك، اختره هنا ليُنسخ إلى معرض الصور والفيديوهات. لا يتم رفع الملفات إلى أي خادم.',
+                      style: TextStyle(color: Colors.white70, height: 1.55),
+                    ),
+                    const SizedBox(height: 14),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 52,
+                      child: FilledButton.icon(
+                        onPressed: _savingMedia ? null : _pickAndSaveMedia,
+                        icon: _savingMedia
+                            ? const SizedBox(
+                                width: 19,
+                                height: 19,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(Icons.add_photo_alternate_outlined),
+                        label: Text(_savingMedia
+                            ? 'جارٍ الحفظ...'
+                            : 'اختيار ملفات وحفظها في المعرض'),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: const Color(0xFF276B58),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'تم حفظ $_savedMediaCount ملفاً خلال هذه الجلسة',
+                      style: const TextStyle(color: Colors.white54),
+                    ),
+                  ],
+                ),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 24),
+              _sectionTitle('حفظ روابط Instagram'),
+              const SizedBox(height: 10),
               TextField(
                 controller: _linkController,
                 textDirection: TextDirection.ltr,
@@ -237,7 +347,7 @@ class _HomePageState extends State<HomePage> {
                   prefixIcon: Icon(Icons.link_rounded),
                 ),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 10),
               Row(
                 children: List.generate(_tabs.length, (index) {
                   final selected = _selectedTab == index;
@@ -286,32 +396,23 @@ class _HomePageState extends State<HomePage> {
                   );
                 }),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 10),
               SizedBox(
-                height: 52,
+                height: 50,
                 child: FilledButton.icon(
                   onPressed: _saveLink,
                   icon: const Icon(Icons.bookmark_add_outlined),
-                  label: const Text('حفظ في مكتبتي'),
+                  label: const Text('حفظ الرابط في مكتبتي'),
                   style: FilledButton.styleFrom(
                     backgroundColor: const Color(0xFF292B35),
                     foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(15),
-                    ),
                   ),
                 ),
               ),
-              const SizedBox(height: 28),
+              const SizedBox(height: 24),
               Row(
                 children: [
-                  const Expanded(
-                    child: Text(
-                      'مكتبتي المحفوظة',
-                      style:
-                          TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                    ),
-                  ),
+                  Expanded(child: _sectionTitle('مكتبتي المحفوظة')),
                   Text(
                     '${_savedLinks.length} رابط',
                     style: const TextStyle(color: Colors.white54),
@@ -323,27 +424,15 @@ class _HomePageState extends State<HomePage> {
                 const Center(child: CircularProgressIndicator())
               else if (_savedLinks.isEmpty)
                 Container(
-                  padding: const EdgeInsets.all(22),
+                  padding: const EdgeInsets.all(20),
                   decoration: BoxDecoration(
                     color: const Color(0xFF1B1D25),
                     borderRadius: BorderRadius.circular(17),
                   ),
-                  child: const Column(
-                    children: [
-                      Icon(Icons.bookmarks_outlined,
-                          size: 35, color: Colors.white38),
-                      SizedBox(height: 8),
-                      Text(
-                        'لا توجد روابط محفوظة بعد',
-                        style: TextStyle(color: Colors.white70),
-                      ),
-                      SizedBox(height: 4),
-                      Text(
-                        'انسخ رابط منشور من Instagram والصقه هنا.',
-                        style: TextStyle(color: Colors.white38),
-                        textAlign: TextAlign.center,
-                      ),
-                    ],
+                  child: const Text(
+                    'لا توجد روابط محفوظة بعد.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Colors.white60),
                   ),
                 )
               else
@@ -355,8 +444,7 @@ class _HomePageState extends State<HomePage> {
                     child: ListTile(
                       leading: const CircleAvatar(
                         backgroundColor: Color(0xFF3A2030),
-                        child: Icon(Icons.photo_library_outlined,
-                            color: Color(0xFFFF6B9A)),
+                        child: Icon(Icons.link, color: Color(0xFFFF6B9A)),
                       ),
                       title: Text(item.kind),
                       subtitle: Text(
@@ -393,7 +481,7 @@ class _HomePageState extends State<HomePage> {
                         SizedBox(width: 10),
                         Expanded(
                           child: Text(
-                            'استيراد نسخة بيانات Instagram',
+                            'نسخة بيانات حسابك',
                             style: TextStyle(fontWeight: FontWeight.bold),
                           ),
                         ),
@@ -401,14 +489,14 @@ class _HomePageState extends State<HomePage> {
                     ),
                     const SizedBox(height: 8),
                     const Text(
-                      'يمكنك طلب نسخة من صورك وفيديوهاتك من Instagram. سنضيف في التحديث القادم أداة لاستيراد ملف النسخة وعرض الوسائط محلياً.',
+                      'يمكنك طلب نسخة بياناتك من Instagram، ثم اختيار الصور والفيديوهات التي تريد حفظها في المعرض من أداة اختيار الملفات.',
                       style: TextStyle(color: Colors.white70, height: 1.55),
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 10),
                     OutlinedButton.icon(
                       onPressed: _openDataDownload,
                       icon: const Icon(Icons.open_in_new_rounded),
-                      label: const Text('طلب نسخة بياناتي من Instagram'),
+                      label: const Text('طلب نسخة بياناتي'),
                     ),
                   ],
                 ),
@@ -417,12 +505,11 @@ class _HomePageState extends State<HomePage> {
               const Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(Icons.shield_outlined,
-                      color: Color(0xFF68D6A5)),
+                  Icon(Icons.shield_outlined, color: Color(0xFF68D6A5)),
                   SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      'الخصوصية: لا نطلب كلمة مرورك أو رمز التحقق. الروابط المحفوظة تبقى محلياً على هذا الهاتف. لا يستطيع التطبيق قراءة القصص أو المنشورات الخاصة تلقائياً من حساب شخصي عبر واجهة Meta الرسمية.',
+                      'الخصوصية: لا نطلب كلمة مرور Instagram أو رمز التحقق ولا نقرأ جلسة تسجيل الدخول. الملفات المختارة تُحفظ محلياً في معرض الهاتف. لا يستطيع التطبيق جلب قصص المتابعين تلقائياً، خصوصاً الحسابات الخاصة.',
                       style: TextStyle(color: Colors.white54, height: 1.5),
                     ),
                   ),
@@ -431,7 +518,7 @@ class _HomePageState extends State<HomePage> {
               const SizedBox(height: 20),
               const Center(
                 child: Text(
-                  'WISAM APPS • الإصدار 1.1',
+                  'WISAM APPS • الإصدار 1.2',
                   style: TextStyle(color: Colors.white38, fontSize: 12),
                 ),
               ),
