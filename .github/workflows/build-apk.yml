@@ -18,31 +18,43 @@ jobs:
           cache: true
       - name: Generate Android platform files
         run: flutter create --platforms=android --project-name=wisam_instagram_downloader .
-      - name: Set Android compile SDK
+      - name: Set Android compile SDK for all modules
         run: |
           python3 - <<'PY'
           from pathlib import Path
-          import re
-          candidates = [
-              Path("android/app/build.gradle"),
-              Path("android/app/build.gradle.kts"),
-          ]
-          for path in candidates:
+          app_files = [Path("android/app/build.gradle"), Path("android/app/build.gradle.kts")]
+          for path in app_files:
               if path.exists():
-                  source = path.read_text()
-                  updated, count = re.subn(
-                      r'compileSdk(?:Version)?\s*(?:=\s*)?[^\n]+',
+                  text = path.read_text()
+                  import re
+                  text, count = re.subn(
+                      r'compileSdk(?:Version)?\\s*(?:=\\s*)?[^\\n]+',
                       'compileSdk = 36',
-                      source,
+                      text,
                       count=1,
                   )
-                  if count == 0:
-                      raise SystemExit(f"Could not find compileSdk setting in {path}")
-                  path.write_text(updated)
-                  print(f"Updated {path} to compileSdk 36")
+                  if count:
+                      path.write_text(text)
                   break
-          else:
-              raise SystemExit("Android app Gradle file was not generated")
+          root_candidates = [Path("android/build.gradle.kts"), Path("android/build.gradle")]
+          root = next((p for p in root_candidates if p.exists()), None)
+          if root is None:
+              raise SystemExit("Could not find root Android Gradle file")
+          block = """
+          // Ensure Flutter plugins compile against Android API 36 as well as the app.
+          subprojects {
+              afterEvaluate {
+                  val androidExtension = extensions.findByName("android")
+                  if (androidExtension is com.android.build.gradle.BaseExtension) {
+                      androidExtension.compileSdkVersion(36)
+                  }
+              }
+          }
+          """
+          existing = root.read_text()
+          if "Ensure Flutter plugins compile against Android API 36" not in existing:
+              root.write_text(existing + "\\n" + block)
+          print(f"Configured API 36 for Android subprojects in {root}")
           PY
       - name: Install dependencies
         run: flutter pub get
