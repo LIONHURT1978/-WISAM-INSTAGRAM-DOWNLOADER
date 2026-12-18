@@ -22,22 +22,20 @@ jobs:
         run: |
           python3 - <<'PY'
           from pathlib import Path
-          app_files = [Path("android/app/build.gradle"), Path("android/app/build.gradle.kts")]
-          for path in app_files:
+          import re
+          for path in [Path("android/app/build.gradle"), Path("android/app/build.gradle.kts")]:
               if path.exists():
-                  text = path.read_text()
-                  import re
-                  text, count = re.subn(
-                      r'compileSdk(?:Version)?\\s*(?:=\\s*)?[^\\n]+',
+                  source = path.read_text()
+                  source, count = re.subn(
+                      r'compileSdk(?:Version)?\s*(?:=\s*)?[^\n]+',
                       'compileSdk = 36',
-                      text,
+                      source,
                       count=1,
                   )
                   if count:
-                      path.write_text(text)
+                      path.write_text(source)
                   break
-          root_candidates = [Path("android/build.gradle.kts"), Path("android/build.gradle")]
-          root = next((p for p in root_candidates if p.exists()), None)
+          root = next((p for p in [Path("android/build.gradle.kts"), Path("android/build.gradle")] if p.exists()), None)
           if root is None:
               raise SystemExit("Could not find root Android Gradle file")
           block = """
@@ -51,9 +49,9 @@ jobs:
               }
           }
           """
-          existing = root.read_text()
-          if "Ensure Flutter plugins compile against Android API 36" not in existing:
-              root.write_text(existing + "\\n" + block)
+          source = root.read_text()
+          if "Ensure Flutter plugins compile against Android API 36" not in source:
+              root.write_text(source + "\n" + block)
           print(f"Configured API 36 for Android subprojects in {root}")
           PY
       - name: Install dependencies
