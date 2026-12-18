@@ -18,7 +18,7 @@ jobs:
           cache: true
       - name: Generate Android platform files
         run: flutter create --platforms=android --project-name=wisam_instagram_downloader .
-      - name: Configure Android API level
+      - name: Configure app Android API level
         run: |
           python3 - <<'PY'
           from pathlib import Path
@@ -35,45 +35,39 @@ jobs:
                   if count:
                       path.write_text(source)
                   break
-          root = next((p for p in [Path("android/build.gradle.kts"), Path("android/build.gradle")] if p.exists()), None)
-          if root is None:
-              raise SystemExit("Root Gradle file not found")
-          source = root.read_text()
-          marker = "// Set Android API level for Android library plugins"
-          if marker not in source:
-              if root.suffix == ".kts":
-                  addition = '''
-          // Set Android API level for Android library plugins
-          subprojects {
-              plugins.withId("com.android.library") {
-                  extensions.configure<com.android.build.gradle.LibraryExtension> {
-                      compileSdk = 36
-                  }
-              }
-              plugins.withId("com.android.application") {
-                  extensions.configure<com.android.build.gradle.AppExtension> {
-                      compileSdkVersion(36)
-                  }
-              }
-          }
-          '''
-              else:
-                  addition = '''
-          // Set Android API level for Android library plugins
-          subprojects {
-              plugins.withId("com.android.library") {
-                  android { compileSdkVersion 36 }
-              }
-              plugins.withId("com.android.application") {
-                  android { compileSdkVersion 36 }
-              }
-          }
-          '''
-              root.write_text(source + "\n" + addition)
-          print("Configured compileSdk 36 for app and Android plugin modules")
           PY
       - name: Install dependencies
         run: flutter pub get
+      - name: Set Android API 36 in Flutter plugin modules
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          roots = [Path.home() / ".pub-cache" / "hosted" / "pub.dev"]
+          changed = []
+          for root in roots:
+              if not root.exists():
+                  continue
+              for gradle in root.glob("*/android/build.gradle"):
+                  source = gradle.read_text()
+                  updated = re.sub(
+                      r'compileSdkVersion\s+[^\n]+',
+                      'compileSdkVersion 36',
+                      source,
+                  )
+                  updated = re.sub(
+                      r'compileSdk\s*=\s*[^\n]+',
+                      'compileSdk = 36',
+                      updated,
+                  )
+                  if updated != source:
+                      gradle.write_text(updated)
+                      changed.append(str(gradle))
+          print("Updated plugin Gradle files:")
+          print("\n".join(changed) if changed else "No plugin compileSdk declarations needed changing")
+          if not changed:
+              raise SystemExit("No Flutter plugin Gradle compileSdk declarations were found")
+          PY
       - name: Build APK
         run: flutter build apk --release
       - name: Upload APK
