@@ -18,7 +18,7 @@ jobs:
           cache: true
       - name: Generate Android platform files
         run: flutter create --platforms=android --project-name=wisam_instagram_downloader .
-      - name: Set Android compile SDK for all modules
+      - name: Configure Android API level
         run: |
           python3 - <<'PY'
           from pathlib import Path
@@ -37,22 +37,40 @@ jobs:
                   break
           root = next((p for p in [Path("android/build.gradle.kts"), Path("android/build.gradle")] if p.exists()), None)
           if root is None:
-              raise SystemExit("Could not find root Android Gradle file")
-          block = """
-          // Ensure Flutter plugins compile against Android API 36 as well as the app.
+              raise SystemExit("Root Gradle file not found")
+          source = root.read_text()
+          marker = "// Set Android API level for Android library plugins"
+          if marker not in source:
+              if root.suffix == ".kts":
+                  addition = '''
+          // Set Android API level for Android library plugins
           subprojects {
-              afterEvaluate {
-                  val androidExtension = extensions.findByName("android")
-                  if (androidExtension is com.android.build.gradle.BaseExtension) {
-                      androidExtension.compileSdkVersion(36)
+              plugins.withId("com.android.library") {
+                  extensions.configure<com.android.build.gradle.LibraryExtension> {
+                      compileSdk = 36
+                  }
+              }
+              plugins.withId("com.android.application") {
+                  extensions.configure<com.android.build.gradle.AppExtension> {
+                      compileSdkVersion(36)
                   }
               }
           }
-          """
-          source = root.read_text()
-          if "Ensure Flutter plugins compile against Android API 36" not in source:
-              root.write_text(source + "\n" + block)
-          print(f"Configured API 36 for Android subprojects in {root}")
+          '''
+              else:
+                  addition = '''
+          // Set Android API level for Android library plugins
+          subprojects {
+              plugins.withId("com.android.library") {
+                  android { compileSdkVersion 36 }
+              }
+              plugins.withId("com.android.application") {
+                  android { compileSdkVersion 36 }
+              }
+          }
+          '''
+              root.write_text(source + "\n" + addition)
+          print("Configured compileSdk 36 for app and Android plugin modules")
           PY
       - name: Install dependencies
         run: flutter pub get
